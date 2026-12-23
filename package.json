@@ -1,0 +1,49 @@
+{
+  "name": "snowdrifts",
+  "version": "1.0.0",
+  "description": "Falling snow that piles up on your page elements and can be brushed away. Zero dependencies.",
+  "keywords": [
+    "snow",
+    "snowfall",
+    "snowflakes",
+    "christmas",
+    "new-year",
+    "winter",
+    "effect",
+    "canvas"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "unpkg": "./dist/snowdrifts.min.js",
+  "jsdelivr": "./dist/snowdrifts.min.js",
+  "sideEffects": [
+    "./dist/snowdrifts.min.js"
+  ],
+  "files": [
+    "dist",
+    "index.d.ts",
+    "README.ru.md"
+  ],
+  "scripts": {
+    "build:esm": "esbuild src/index.js --format=esm --outfile=dist/index.js --charset=utf8",
+    "build:cjs": "esbuild src/index.js --format=cjs --outfile=dist/index.cjs --charset=utf8",
+    "build:min": "esbuild src/auto.js --bundle --minify --format=iife --target=es2018 --outfile=dist/snowdrifts.min.js",
+    "build": "npm run build:esm && npm run build:cjs && npm run build:min",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
