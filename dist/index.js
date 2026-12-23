@@ -18,6 +18,7 @@ const defaults = {
   // null = подобрать под фон страницы
   shake: true,
   // при клике по элементу снег осыпается
+  jolt: true,
   swipe: true,
   // снег можно смахивать курсором или пальцем
   brush: 13,
@@ -39,7 +40,8 @@ function createSnow(options) {
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)"), waiting = false;
   var layer, sky, ctx, dpr, W, H, floor, hand = null, raf = 0, last = 0, clock = 0, checkAt = 0;
   var drifts = [], flakes = [], crumbs = [], seen = /* @__PURE__ */ new WeakSet();
-  var observer, rescanTimer, color;
+  var observer, rescanTimer, color, tilt = null, joltAt = 0, sx, sy;
+  var Motion = window.DeviceMotionEvent;
   function rnd(a, b) {
     return a + Math.random() * (b - a);
   }
@@ -120,7 +122,7 @@ function createSnow(options) {
     var pinned = el === floor || isFixed(el);
     cv.style.cssText = "position:" + (pinned ? "fixed" : "absolute") + ";left:0;top:0;display:none;transition:opacity .15s;filter:drop-shadow(0 1px 1px rgba(40,70,110,.28))";
     layer.appendChild(cv);
-    var d = { pinned, el, cv, c: cv.getContext("2d"), speed: rnd(0.7, 1.4), w: 0, delay: rnd(0, 3) };
+    var d = { pinned, el, cv, c: cv.getContext("2d"), speed: rnd(0.7, 1.4), w: 0, delay: rnd(0, 3), shook: -9, amp: 0 };
     shape(d);
     return d;
   }
@@ -248,7 +250,8 @@ function createSnow(options) {
       if (full) d.h = d.goal.slice();
     }
     if (d.pinned) origin = { left: 0, top: 0 };
-    var t = "translate(" + (r.left - origin.left - PAD).toFixed(1) + "px," + (r.top - origin.top - d.sky).toFixed(1) + "px)";
+    var k = Math.max(0, 1 - (clock - d.shook) / 0.5), wx = k ? Math.sin(clock * 60 + d.speed * 9) * d.amp * k : 0;
+    var t = "translate(" + (r.left - origin.left - PAD + wx).toFixed(1) + "px," + (r.top - origin.top - d.sky).toFixed(1) + "px)";
     if (t !== d.t) {
       d.t = t;
       d.cv.style.transform = t;
@@ -423,6 +426,60 @@ function createSnow(options) {
       d.dirty = true;
     });
   }
+  function jolt(power, dir) {
+    if (!cfg.jolt || calm.matches) return;
+    drifts.forEach(function(d) {
+      if (!d.near || d.o === "0") return;
+      d.shook = clock;
+      d.amp = 1.5 + 3 * power;
+      for (var i = 0; i < d.h.length; i++) {
+        var cut = d.h[i] * (0.2 + 0.5 * power);
+        if (cut < 0.5) continue;
+        d.h[i] -= cut;
+        for (var q = Math.random(); q < cut / 7; q++) {
+          crumb(
+            d,
+            d.r.left + i * STEP + rnd(-3, 3),
+            d.r.top + d.base[i] - d.h[i] - rnd(0, cut),
+            dir * rnd(40, 260) * power + rnd(-30, 30),
+            -rnd(40, 220) * power
+          );
+        }
+      }
+      d.delay = Math.max(d.delay, 1.5);
+      d.dirty = true;
+    });
+  }
+  function swing(a, pos) {
+    var dp = pos - a.pos;
+    a.pos = pos;
+    if (clock - a.t > 0.25) a.seg = 0;
+    if (!dp) return;
+    if (dp * a.seg < 0) {
+      if (Math.abs(a.seg) > 30 && clock - a.t0 < 0.5) jolt(Math.min(1, Math.abs(a.seg) / 250), a.seg > 0 ? 1 : -1);
+      a.seg = 0;
+    }
+    if (!a.seg) a.t0 = clock;
+    a.seg += dp;
+    a.t = clock;
+  }
+  function onMotion(e) {
+    var a = e.accelerationIncludingGravity, prev = tilt;
+    if (!a || a.x == null) return;
+    tilt = { x: a.x, y: a.y, z: a.z };
+    if (!prev) return;
+    var dx = a.x - prev.x, kick = Math.abs(dx) + Math.abs(a.y - prev.y) + Math.abs(a.z - prev.z);
+    var now = performance.now();
+    if (kick < 15 || now - joltAt < 150) return;
+    joltAt = now;
+    jolt(clamp((kick - 15) / 30, 0.2, 1), dx > 0 ? -1 : 1);
+  }
+  function askMotion() {
+    Motion.requestPermission().then(function(state) {
+      if (state === "granted" && raf) window.addEventListener("devicemotion", onMotion);
+    }, function() {
+    });
+  }
   function frame(ts) {
     raf = requestAnimationFrame(frame);
     var dt = Math.min(0.05, (ts - last) / 1e3 || 0);
@@ -436,6 +493,10 @@ function createSnow(options) {
       place(drifts[i], origin, check);
     }
     if (!calm.matches) snowfall(dt);
+    if (cfg.jolt) {
+      swing(sx, window.screenX);
+      swing(sy, window.screenY);
+    }
   }
   function resize() {
     W = document.documentElement.clientWidth;
@@ -485,6 +546,12 @@ function createSnow(options) {
       rescanTimer = setTimeout(scan, 400);
     });
     observer.observe(document.body, { childList: true, subtree: true });
+    sx = { pos: window.screenX, seg: 0, t: 0, t0: 0 };
+    sy = { pos: window.screenY, seg: 0, t: 0, t0: 0 };
+    if (cfg.jolt && Motion) {
+      window.addEventListener("devicemotion", onMotion);
+      if (typeof Motion.requestPermission === "function") document.addEventListener("touchend", askMotion, { once: true });
+    }
     last = performance.now();
     raf = requestAnimationFrame(frame);
   }
@@ -507,10 +574,12 @@ function createSnow(options) {
     document.removeEventListener("click", onClick, true);
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("touchmove", onTouch);
+    window.removeEventListener("devicemotion", onMotion);
+    document.removeEventListener("touchend", askMotion);
     layer.remove();
     sky.remove();
     if (floor) floor.remove();
-    floor = hand = null;
+    floor = hand = tilt = null;
     drifts = [];
     flakes = [];
     crumbs = [];

@@ -17,6 +17,8 @@ export interface SnowOptions {
   flakeColor?: string | null;
   /** Clicking an element shakes its snow off. Default true */
   shake?: boolean;
+  /** Shaking the phone or the browser window knocks the snow off. Default true */
+  jolt?: boolean;
   /** Snow can be brushed away with the cursor or a finger. Default true */
   swipe?: boolean;
   /** Brush radius, px. Default 13 */

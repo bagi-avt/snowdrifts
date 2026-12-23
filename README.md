@@ -2,6 +2,8 @@
 
 Snow falls on your page, piles up on random elements and can be brushed away with the cursor or a finger. No dependencies.
 
+**[Live demo](https://bagi-avt.github.io/snowdrifts/demo/)**
+
 ## One line of HTML
 
 ```html
@@ -74,6 +76,7 @@ Importing and calling it during server rendering is safe: it does nothing there.
 | `swipe` | `true` | Brush snow away with the cursor or a finger |
 | `brush` | `13` | Brush radius, px |
 | `shake` | `true` | A click shakes the snow off |
+| `jolt` | `true` | Shaking the phone or the browser window knocks the snow off |
 | `floor` | `true` | Drift along the bottom of the screen |
 | `season` | `null` | `['12-01', '01-14']` shows snow only on these dates |
 | `zIndex` | `9990` | Layer order |
@@ -83,6 +86,7 @@ Importing and calling it during server rendering is safe: it does nothing there.
 - The snow never blocks clicks.
 - With reduced motion enabled in the OS, drifts are static and no flakes fall.
 - Elements added later get snow too.
+- Phone shaking needs HTTPS. On iPhone the browser asks for motion access on the first tap; without it the snow comes off only by clicking and brushing.
 - If your Content Security Policy blocks the CDN, host `dist/snowdrifts.min.js` yourself.
 
 ## License
