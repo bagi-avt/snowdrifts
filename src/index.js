@@ -328,9 +328,23 @@ export function createSnow(options) {
     if (d.dirty && (clock - d.drawn > 0.12 || !d.drawn)) draw(d);
   }
 
+  function clipped(d) {
+    var x = d.r.left + d.w / 2, y = d.r.top, pos = getComputedStyle(d.el).position;
+    for (var p = d.el.parentElement; p && p !== document.body && pos !== 'fixed'; p = p.parentElement) {
+      var cs = getComputedStyle(p);
+      if (pos === 'absolute' && cs.position === 'static' && cs.transform === 'none') continue;
+      pos = cs.position;
+      var q = p.getBoundingClientRect();
+      if (cs.overflowY !== 'visible' && (y < q.top - 1 || y >= q.bottom)) return true;
+      if (cs.overflowX !== 'visible' && (x < q.left || x > q.right)) return true;
+    }
+    return false;
+  }
+
   // Элемент закрыт модальным окном или липкой шапкой: сугроб прячем
   function covered(d) {
     if (d.r.top < 5) return true;            // край ушёл за верх экрана
+    if (clipped(d)) return true;
     var x = clamp(d.r.left + d.w / 2, 1, W - 1), y = d.r.top + Math.min(6, d.r.height / 2), hit;
     if (y > 0 && y < H) {
       hit = document.elementFromPoint(x, y);
