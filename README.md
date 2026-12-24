@@ -1,10 +1,33 @@
-# snowdrifts
+<h1 align="center">❄️ snowdrifts</h1>
 
-Snow falls on your page, piles up on random elements and can be brushed away with the cursor or a finger. No dependencies.
+<p align="center">Snow falls on your page, piles up on random elements<br>and can be brushed away with the cursor or a finger.</p>
 
-**[Live demo](https://bagi-avt.github.io/snowdrifts/demo/)**
+<p align="center">
+  <a href="https://www.npmjs.com/package/snowdrifts"><img src="https://img.shields.io/npm/v/snowdrifts?color=2b5a56" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/snowdrifts"><img src="https://img.shields.io/npm/dm/snowdrifts?color=2b5a56" alt="npm downloads"></a>
+  <a href="https://github.com/bagi-avt/snowdrifts/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/snowdrifts?color=2b5a56" alt="license"></a>
+</p>
 
-## One line of HTML
+<p align="center">
+  <a href="https://bagi-avt.github.io/snowdrifts/demo/">Live demo</a> ·
+  <a href="https://github.com/bagi-avt/snowdrifts">GitHub</a> ·
+  <a href="https://github.com/bagi-avt/snowdrifts/blob/main/demo/index.html">Example source</a> ·
+  <a href="https://github.com/bagi-avt/snowdrifts/issues">Issues</a> ·
+  <a href="https://github.com/bagi-avt/snowdrifts/blob/main/README.ru.md">Русский</a>
+</p>
+
+<p align="center">
+  <a href="https://bagi-avt.github.io/snowdrifts/demo/"><img src="https://raw.githubusercontent.com/bagi-avt/snowdrifts/main/assets/preview.gif" alt="Snow piles up on cards and buttons, then the cursor brushes it away" width="800"></a>
+</p>
+
+- **Finds its own spots.** Drifts grow on cards, buttons and images, in new places on every load.
+- **Interactive.** Brush the snow off, click to shake it down, or shake the phone or the browser window.
+- **Stays out of the way.** Never blocks clicks, respects reduced motion, safe with server rendering.
+- **Small.** No dependencies, about 7 kB gzipped, TypeScript types included.
+
+## Quick start
+
+One line of HTML, no build step:
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/snowdrifts@1" defer></script>
@@ -19,7 +42,7 @@ Options go into data attributes:
 
 The running instance is `Snowdrifts.snow`.
 
-## npm
+## Install from npm
 
 ```sh
 npm install snowdrifts
@@ -53,6 +76,15 @@ onUnmounted(() => snow.stop());
 ```
 
 Importing and calling it during server rendering is safe: it does nothing there.
+
+### TypeScript
+
+```ts
+import { createSnow, type Snow, type SnowOptions } from 'snowdrifts';
+
+const options: SnowOptions = { season: ['12-01', '01-14'] };
+const snow: Snow = createSnow(options);
+```
 
 ## Choosing elements
 
@@ -88,8 +120,14 @@ Importing and calling it during server rendering is safe: it does nothing there.
 - With reduced motion enabled in the OS, drifts are static and no flakes fall.
 - Elements added later get snow too.
 - Phone shaking needs HTTPS. On iPhone the browser asks for motion access on the first tap; without it the snow comes off only by clicking and brushing.
-- If your Content Security Policy blocks the CDN, host `dist/snowdrifts.min.js` yourself.
+- If your Content Security Policy blocks the CDN, download [snowdrifts.min.js](https://cdn.jsdelivr.net/npm/snowdrifts@1/dist/snowdrifts.min.js) and host it yourself.
+
+## Links
+
+- [Live demo](https://bagi-avt.github.io/snowdrifts/demo/) and its [source](https://github.com/bagi-avt/snowdrifts/blob/main/demo/index.html)
+- [Source code on GitHub](https://github.com/bagi-avt/snowdrifts)
+- [Report a bug or suggest an idea](https://github.com/bagi-avt/snowdrifts/issues)
 
 ## License
 
-MIT
+[MIT](https://github.com/bagi-avt/snowdrifts/blob/main/LICENSE)

@@ -13,6 +13,14 @@
     "canvas"
   ],
   "license": "MIT",
+  "homepage": "https://bagi-avt.github.io/snowdrifts/demo/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bagi-avt/snowdrifts.git"
+  },
+  "bugs": {
+    "url": "https://github.com/bagi-avt/snowdrifts/issues"
+  },
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
