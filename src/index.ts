@@ -1,6 +1,116 @@
 /*! snowdrifts | MIT */
 
-export const defaults = {
+export interface SnowOptions {
+  /** CSS selector of elements that may collect snow. null = detect automatically. */
+  selector?: string | null;
+  /** Probability that an element gets a drift, 0..1. Default 0.5 */
+  chance?: number;
+  /** Maximum number of drifts on the page. Default 40 */
+  maxDrifts?: number;
+  /** Maximum drift height, px. Default 32 */
+  maxHeight?: number;
+  /** Seconds until a drift is fully grown. Default 25 */
+  growTime?: number;
+  /** Flakes on a 1440x900 screen, scaled to the real screen size. Default 90 */
+  flakes?: number;
+  /** Wind strength, px/s. Default 14 */
+  wind?: number;
+  /** Flake color. null = pick by page background. */
+  flakeColor?: string | null;
+  /** Clicking an element shakes its snow off. Default true */
+  shake?: boolean;
+  /** Shaking the phone or the browser window knocks the snow off. Default true */
+  jolt?: boolean;
+  /** Snow can be brushed away with the cursor or a finger. Default true */
+  swipe?: boolean;
+  /** Brush radius, px. Default 13 */
+  brush?: number;
+  /** Drift along the bottom edge of the screen. Default true */
+  floor?: boolean;
+  /** Default 9990 */
+  zIndex?: number;
+  /** ['MM-DD', 'MM-DD'], inclusive, may span New Year. null = always. */
+  season?: [string, string] | null;
+}
+
+export interface Snow {
+  readonly options: Required<SnowOptions>;
+  readonly running: boolean;
+  start(): void;
+  /** Stops the effect and removes everything it added to the page. */
+  stop(): void;
+  /** Restarts with a new random layout. */
+  reroll(): void;
+}
+
+type Color = number[];
+type Point = { x: number; y: number };
+type Origin = { left: number; top: number };
+type Media = HTMLImageElement & HTMLVideoElement;
+type Motion = typeof DeviceMotionEvent & { requestPermission?: () => Promise<string> };
+
+interface Box {
+  el: Element;
+  r: DOMRect;
+  cs: CSSStyleDeclaration;
+  media: boolean;
+  floating: boolean;
+}
+
+interface Drift {
+  el: Element;
+  cv: HTMLCanvasElement;
+  c: CanvasRenderingContext2D;
+  pinned: boolean;
+  speed: number;
+  delay: number;
+  shook: number;
+  amp: number;
+  w: number;
+  eh: number;
+  hh: number;
+  sky: number;
+  rl: number;
+  rr: number;
+  h: number[];
+  goal: number[];
+  base: number[];
+  dirty: boolean;
+  drawn: number;
+  r: DOMRect;
+  near: boolean;
+  on?: boolean;
+  px?: number;
+  py?: number;
+  t?: string;
+  o?: string;
+}
+
+interface Flake extends Point {
+  r: number;
+  v: number;
+  a: number;
+  p: number;
+  s: number;
+  lands: boolean;
+}
+
+interface Crumb extends Point {
+  from: Drift;
+  vx: number;
+  vy: number;
+  r: number;
+  life: number;
+}
+
+interface Swing {
+  pos: number;
+  seg: number;
+  t: number;
+  t0: number;
+}
+
+export const defaults: Required<SnowOptions> = {
   selector: null,            // null = найти подходящие блоки автоматически, или '.card, .btn'
   chance: 0.5,               // вероятность сугроба на элементе, 0..1
   maxDrifts: 40,             // максимум сугробов на странице
@@ -22,23 +132,25 @@ export const defaults = {
  * Запускает снегопад и возвращает объект управления.
  * На сервере (SSR) безопасно ничего не делает.
  */
-export function createSnow(options) {
-  var cfg = Object.assign({}, defaults, options);
+export function createSnow(options?: SnowOptions): Snow {
+  var cfg: Required<SnowOptions> = Object.assign({}, defaults, options);
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     var noop = function () {};
     return { options: cfg, running: false, start: noop, stop: noop, reroll: noop };
   }
 
-  var STEP = 5, PAD = 4, CONTRAST = 30, shades = {};
-  var probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  var STEP = 5, PAD = 4, CONTRAST = 30, shades: Record<string, Color> = {};
+  var probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
   var calm = window.matchMedia('(prefers-reduced-motion: reduce)'), waiting = false;
-  var layer, sky, ctx, dpr, W, H, floor, hand = null, raf = 0, last = 0, clock = 0, checkAt = 0;
-  var drifts = [], flakes = [], crumbs = [], seen = new WeakSet();
-  var observer, rescanTimer, color, tilt = null, joltAt = 0, sx, sy;
-  var Motion = window.DeviceMotionEvent;
+  var layer: HTMLDivElement, sky: HTMLCanvasElement, ctx: CanvasRenderingContext2D, dpr: number, W: number, H: number;
+  var floor: HTMLDivElement | null, hand: Point & { t: number } | null = null, raf = 0, last = 0, clock = 0, checkAt = 0;
+  var drifts: Drift[] = [], flakes: Flake[] = [], crumbs: Crumb[] = [], seen = new WeakSet<Element>();
+  var observer: MutationObserver, rescanTimer: number | undefined, color: string;
+  var tilt: DeviceMotionEventAcceleration | null = null, joltAt = 0, sx: Swing, sy: Swing;
+  var Motion: Motion | undefined = window.DeviceMotionEvent;
 
-  function rnd(a, b) { return a + Math.random() * (b - a); }
-  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function rnd(a: number, b: number) { return a + Math.random() * (b - a); }
+  function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)); }
 
   function inSeason() {
     if (!cfg.season) return true;
@@ -50,9 +162,9 @@ export function createSnow(options) {
 
   /* ---------- Выбор элементов ---------- */
 
-  function opaque(c) { return c && c !== 'transparent' && !/(,|\/)\s*0(\.0+)?\)$/.test(c); }
+  function opaque(c: string) { return c && c !== 'transparent' && !/(,|\/)\s*0(\.0+)?\)$/.test(c); }
 
-  function rgba(c) {
+  function rgba(c: string): Color {
     if (!shades[c]) {
       probe.clearRect(0, 0, 1, 1);
       probe.fillStyle = 'transparent';
@@ -63,9 +175,9 @@ export function createSnow(options) {
     return shades[c];
   }
 
-  function paint(colors, under) {
+  function paint(colors: Color[], under: Color[]): Color[] {
     if (!under.length) return colors.every(function (c) { return c[3] > 127; }) ? colors : [];
-    var out = [];
+    var out: Color[] = [];
     colors.forEach(function (c) {
       under.forEach(function (u) {
         var a = c[3] / 255;
@@ -75,17 +187,17 @@ export function createSnow(options) {
     return out.slice(0, 32);
   }
 
-  function surface(cs, under) {
+  function surface(cs: CSSStyleDeclaration, under: Color[]): Color[] {
     var bg = cs.backgroundImage, base = paint([rgba(cs.backgroundColor)], under);
     if (bg === 'none') return base;
     var stops = /url\(|image-set\(/.test(bg) ? null : bg.match(/(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/g);
     return stops ? paint(stops.map(rgba), base) : [];
   }
 
-  function picture(el) {
-    var w = el.naturalWidth || el.videoWidth, h = el.naturalHeight || el.videoHeight, out = [];
+  function picture(el: Media): Color[] {
+    var w = el.naturalWidth || el.videoWidth, h = el.naturalHeight || el.videoHeight, out: Color[] = [];
     if (!w || !h) return out;
-    var c = document.createElement('canvas').getContext('2d');
+    var c = document.createElement('canvas').getContext('2d')!;
     try {
       c.drawImage(el, 0, 0, w, Math.max(1, h * 0.08), 0, 0, 8, 1);
       var px = c.getImageData(0, 0, 8, 1).data;
@@ -94,7 +206,7 @@ export function createSnow(options) {
     return out;
   }
 
-  function differs(own, under) {
+  function differs(own: Color[], under: Color[]) {
     var far = 0;
     own.forEach(function (a) {
       under.forEach(function (b) {
@@ -104,10 +216,10 @@ export function createSnow(options) {
     return own.length > 0 && far >= own.length * under.length * 0.75;
   }
 
-  function isMedia(el) { return /^(IMG|VIDEO)$/.test(el.tagName); }
+  function isMedia(el: Element): el is Media { return /^(IMG|VIDEO)$/.test(el.tagName); }
 
-  function paintedBoxes(els) {
-    var boxes = [];
+  function paintedBoxes(els: Element[]) {
+    var boxes: Box[] = [];
     els.forEach(function (el) {
       var cs = getComputedStyle(el), media = isMedia(el);
       if (!media && cs.backgroundImage === 'none' && !rgba(cs.backgroundColor)[3]) return;
@@ -119,7 +231,7 @@ export function createSnow(options) {
     return boxes;
   }
 
-  function backdrop(el, x, y, boxes) {
+  function backdrop(el: Element, x: number, y: number, boxes: Box[]) {
     var list = surface(getComputedStyle(document.body),
       surface(getComputedStyle(document.documentElement), [[255, 255, 255, 255]]));
     var fixed = isFixed(el);
@@ -131,7 +243,7 @@ export function createSnow(options) {
     return list;
   }
 
-  function hasVisibleTop(el, cs, r, boxes) {
+  function hasVisibleTop(el: Element, cs: CSSStyleDeclaration, r: DOMRect, boxes: Box[]) {
     var border = parseFloat(cs.borderTopWidth) > 0;
     return [0.15, 0.5, 0.85].every(function (k) {
       var x = r.left + r.width * k, under = backdrop(el, x, r.top - 3, boxes);
@@ -145,7 +257,7 @@ export function createSnow(options) {
     });
   }
 
-  function suitable(el, forced, boxes) {
+  function suitable(el: Element, forced: boolean, boxes: Box[]) {
     if (el.closest('[data-no-snow]')) return false;
     var r = el.getBoundingClientRect();
     if (r.width < 48 || r.height < 18) return false;
@@ -158,7 +270,7 @@ export function createSnow(options) {
     return !!cfg.selector || hasVisibleTop(el, cs, r, boxes);
   }
 
-  function isFixed(el) {
+  function isFixed(el: Element | null) {
     for (; el && el !== document.documentElement; el = el.parentElement) {
       if (getComputedStyle(el).position === 'fixed') return true;
     }
@@ -178,11 +290,11 @@ export function createSnow(options) {
       d.cv.remove();
       return false;
     });
-    var forced = [], pool = [];
+    var forced: Element[] = [], pool: Element[] = [];
     document.querySelectorAll('[data-snow]').forEach(function (el) {
-      if (!seen.has(el) && suitable(el, true)) forced.push(el);
+      if (!seen.has(el) && suitable(el, true, [])) forced.push(el);
     });
-    var els = Array.prototype.slice.call(document.body.querySelectorAll(cfg.selector || '*'), 0, 4000);
+    var els: Element[] = Array.prototype.slice.call(document.body.querySelectorAll(cfg.selector || '*'), 0, 4000);
     var boxes = cfg.selector ? [] : paintedBoxes(els);
     els.forEach(function (el) {
       if (seen.has(el) || el.hasAttribute('data-snow') || !suitable(el, false, boxes)) return;
@@ -206,28 +318,28 @@ export function createSnow(options) {
 
   /* ---------- Сугробы ---------- */
 
-  function makeDrift(el) {
+  function makeDrift(el: Element) {
     var cv = document.createElement('canvas');
     var pinned = el === floor || isFixed(el);
     cv.style.cssText = 'position:' + (pinned ? 'fixed' : 'absolute') + ';left:0;top:0;display:none;transition:opacity .15s;' +
       'filter:drop-shadow(0 1px 1px rgba(40,70,110,.28))';
     layer.appendChild(cv);
-    var d = { pinned: pinned, el: el, cv: cv, c: cv.getContext('2d'), speed: rnd(0.7, 1.4), w: 0, delay: rnd(0, 3), shook: -9, amp: 0 };
+    var d = { pinned: pinned, el: el, cv: cv, c: cv.getContext('2d')!, speed: rnd(0.7, 1.4), w: 0, delay: rnd(0, 3), shook: -9, amp: 0 } as Drift;
     shape(d);
     return d;
   }
 
-  function bump(x, c, s) { return Math.exp(-(x - c) * (x - c) / (2 * s * s)); }
+  function bump(x: number, c: number, s: number) { return Math.exp(-(x - c) * (x - c) / (2 * s * s)); }
 
-  function shape(d) {
+  function shape(d: Drift) {
     var r = d.el.getBoundingClientRect(), w = r.width;
     var cs = getComputedStyle(d.el), lim = Math.min(w / 2, r.height / 2);
-    function radius(v) { v = String(v); return Math.min(lim, (parseFloat(v) || 0) * (/%/.test(v) ? w / 100 : 1)); }
+    function radius(v: string) { v = String(v); return Math.min(lim, (parseFloat(v) || 0) * (/%/.test(v) ? w / 100 : 1)); }
     d.w = w; d.eh = r.height;
     d.rl = radius(cs.borderTopLeftRadius);
     d.rr = radius(cs.borderTopRightRadius);
     var top = Math.min(cfg.maxHeight, 7 + r.height * 0.3) * rnd(0.55, 1);
-    var kind = d.el === floor ? 0 : Math.random(), n = Math.ceil(w / STEP) + 1, i, f;
+    var kind = d.el === floor ? 0 : Math.random(), n = Math.ceil(w / STEP) + 1, i, f: (x: number) => number;
     var p1 = rnd(0, 6), p2 = rnd(0, 6), l1 = rnd(35, 70), l2 = rnd(12, 24);
     if (kind < 0.35) {                       // намело по всей ширине
       f = function (x) { return 0.62 + 0.26 * Math.sin(x / l1 + p1) + 0.1 * Math.sin(x / l2 + p2); };
@@ -235,7 +347,7 @@ export function createSnow(options) {
       var left = kind < 0.525, s = clamp(w * rnd(0.18, 0.4), 22, 190);
       f = function (x) { return bump(left ? x : w - x, s * 0.35, s); };
     } else {                                 // один или несколько холмиков
-      var hills = [], k = 1 + Math.floor(Math.random() * clamp(w / 110, 1, 5));
+      var hills: number[][] = [], k = 1 + Math.floor(Math.random() * clamp(w / 110, 1, 5));
       for (i = 0; i < k; i++) hills.push([rnd(0.12, 0.88) * w, rnd(14, clamp(w * 0.16, 18, 80)), rnd(0.5, 1)]);
       f = function (x) {
         return Math.max.apply(null, hills.map(function (q) { return q[2] * bump(x, q[0], q[1]); }));
@@ -259,12 +371,12 @@ export function createSnow(options) {
     if (calm.matches) { d.h = d.goal.slice(); }
   }
 
-  function corner(x, r) {
+  function corner(x: number, r: number) {
     if (r <= 0 || x >= r) return 0;
     return r - Math.sqrt(Math.max(0, r * r - (r - x) * (r - x)));
   }
 
-  function grow(d, dt) {
+  function grow(d: Drift, dt: number) {
     if (d.delay > 0) { d.delay -= dt; return; }
     for (var i = 0; i < d.h.length; i++) {
       if (d.h[i] < d.goal[i]) {
@@ -274,7 +386,7 @@ export function createSnow(options) {
     }
   }
 
-  function draw(d) {
+  function draw(d: Drift) {
     var c = d.c, n = d.h.length, i, x, y, nx, ny;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, d.w + PAD * 2, d.hh);
@@ -304,7 +416,7 @@ export function createSnow(options) {
     d.dirty = false; d.drawn = clock;
   }
 
-  function place(d, origin, check) {
+  function place(d: Drift, origin: Origin, check: boolean) {
     var r = d.el.getBoundingClientRect();
     d.r = r;
     d.near = r.width > 0 && r.bottom > -H && r.top < H * 2 && r.right > 0 && r.left < W;
@@ -328,7 +440,7 @@ export function createSnow(options) {
     if (d.dirty && (clock - d.drawn > 0.12 || !d.drawn)) draw(d);
   }
 
-  function clipped(d) {
+  function clipped(d: Drift) {
     var x = d.r.left + d.w / 2, y = d.r.top, pos = getComputedStyle(d.el).position;
     for (var p = d.el.parentElement; p && p !== document.body && pos !== 'fixed'; p = p.parentElement) {
       var cs = getComputedStyle(p);
@@ -342,7 +454,7 @@ export function createSnow(options) {
   }
 
   // Элемент закрыт модальным окном или липкой шапкой: сугроб прячем
-  function covered(d) {
+  function covered(d: Drift) {
     if (d.r.top < 5) return true;            // край ушёл за верх экрана
     if (clipped(d)) return true;
     var x = clamp(d.r.left + d.w / 2, 1, W - 1), y = d.r.top + Math.min(6, d.r.height / 2), hit;
@@ -362,7 +474,7 @@ export function createSnow(options) {
 
   /* ---------- Снежинки ---------- */
 
-  function newFlake(anywhere) {
+  function newFlake(anywhere: boolean): Flake {
     var z = Math.random();
     return {
       x: rnd(-40, W + 40), y: anywhere ? rnd(-H, H) : rnd(-60, -5),
@@ -371,12 +483,12 @@ export function createSnow(options) {
     };
   }
 
-  function dot(x, y, r, a) {
+  function dot(x: number, y: number, r: number, a: number) {
     ctx.globalAlpha = a;
     ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
   }
 
-  function snowfall(dt) {
+  function snowfall(dt: number) {
     var i, j, f, d, wind = cfg.wind * (0.6 + 0.8 * Math.sin(clock * 0.13));
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = color;
@@ -415,7 +527,7 @@ export function createSnow(options) {
   }
 
   // Осыпавшийся комочек ложится на сугроб, который ниже
-  function settle(c) {
+  function settle(c: Crumb) {
     for (var j = 0; j < drifts.length; j++) {
       var d = drifts[j];
       if (d === c.from || !d.near || d.o === '0' || c.x < d.r.left || c.x > d.r.right) continue;
@@ -429,7 +541,7 @@ export function createSnow(options) {
     return false;
   }
 
-  function add(d, k, v) {
+  function add(d: Drift, k: number, v: number) {
     for (var m = -2; m <= 2; m++) {
       var i = k + m;
       if (!(d.goal[i] > 0)) continue;
@@ -439,12 +551,12 @@ export function createSnow(options) {
     d.dirty = true;
   }
 
-  function crumb(d, x, y, vx, vy) {
+  function crumb(d: Drift, x: number, y: number, vx: number, vy: number) {
     if (crumbs.length < 500) crumbs.push({ from: d, x: x, y: y, vx: vx, vy: vy, r: rnd(1, 3), life: rnd(1.2, 2.4) });
   }
 
   // Смахивание: проходим путь руки мелкими шагами, чтобы быстрый жест ничего не пропустил
-  function sweep(x, y) {
+  function sweep(x: number, y: number) {
     var now = performance.now(), old = hand;
     hand = { x: x, y: y, t: now };
     if (!cfg.swipe || calm.matches || !old || now - old.t > 150) return;
@@ -456,7 +568,7 @@ export function createSnow(options) {
     drifts.forEach(function (d) {
       if (!d.near || d.o === '0') return;
       for (var s = 1; s <= steps; s++) {
-        var px = old.x + dx * s / steps, py = old.y + dy * s / steps;
+        var px = old!.x + dx * s / steps, py = old!.y + dy * s / steps;
         if (px < d.r.left - R || px > d.r.right + R || py > d.r.top + d.hh || py < d.r.top - d.sky - R) continue;
         var a = Math.max(0, Math.ceil((px - R - d.r.left) / STEP));
         var b = Math.min(d.h.length - 1, Math.floor((px + R - d.r.left) / STEP));
@@ -480,10 +592,10 @@ export function createSnow(options) {
     });
   }
 
-  function onMove(e) { if (e.pointerType !== 'touch') sweep(e.clientX, e.clientY); }
-  function onTouch(e) { sweep(e.touches[0].clientX, e.touches[0].clientY); }
+  function onMove(e: PointerEvent) { if (e.pointerType !== 'touch') sweep(e.clientX, e.clientY); }
+  function onTouch(e: TouchEvent) { sweep(e.touches[0].clientX, e.touches[0].clientY); }
 
-  function drop(d) {
+  function drop(d: Drift) {
     for (var i = 0; i < d.h.length; i++) {
       for (var k = 0; k < 2 && d.h[i] > 2 && !calm.matches; k++) {
         crumb(d, d.r.left + i * STEP + rnd(-3, 3), d.r.top + d.base[i] - rnd(0, d.h[i]), rnd(-45, 45), rnd(-90, 10));
@@ -494,10 +606,10 @@ export function createSnow(options) {
     draw(d);
   }
 
-  function onClick(e) {
+  function onClick(e: MouseEvent) {
     if (!cfg.shake || calm.matches) return;
     drifts.forEach(function (d) {
-      if (d.near && d.o !== '0' && (d.el === e.target || d.el.contains(e.target))) drop(d);
+      if (d.near && d.o !== '0' && (d.el === e.target || d.el.contains(e.target as Node))) drop(d);
     });
   }
 
@@ -506,11 +618,11 @@ export function createSnow(options) {
     drifts.forEach(function (d) {
       if (!d.near || d.py == null || d.el === floor) return;
       var r = d.el.getBoundingClientRect(), o = d.pinned ? { left: 0, top: 0 } : origin;
-      if (Math.abs(r.left - o.left - d.px) + Math.abs(r.top - o.top - d.py) > 1) drop(d);
+      if (Math.abs(r.left - o.left - d.px!) + Math.abs(r.top - o.top - d.py) > 1) drop(d);
     });
   }
 
-  function jolt(power, dir) {
+  function jolt(power: number, dir: number) {
     if (!cfg.jolt || calm.matches) return;
     drifts.forEach(function (d) {
       if (!d.near || d.o === '0') return;
@@ -528,7 +640,7 @@ export function createSnow(options) {
     });
   }
 
-  function swing(a, pos) {
+  function swing(a: Swing, pos: number) {
     var dp = pos - a.pos;
     a.pos = pos;
     if (clock - a.t > 0.25) a.seg = 0;
@@ -541,12 +653,12 @@ export function createSnow(options) {
     a.seg += dp; a.t = clock;
   }
 
-  function onMotion(e) {
+  function onMotion(e: DeviceMotionEvent) {
     var a = e.accelerationIncludingGravity, prev = tilt;
     if (!a || a.x == null) return;
     tilt = { x: a.x, y: a.y, z: a.z };
     if (!prev) return;
-    var dx = a.x - prev.x, kick = Math.abs(dx) + Math.abs(a.y - prev.y) + Math.abs(a.z - prev.z);
+    var dx = a.x - prev.x!, kick = Math.abs(dx) + Math.abs(a.y! - prev.y!) + Math.abs(a.z! - prev.z!);
     var now = performance.now();
     if (kick < 15 || now - joltAt < 150) return;
     joltAt = now;
@@ -554,14 +666,14 @@ export function createSnow(options) {
   }
 
   function askMotion() {
-    Motion.requestPermission().then(function (state) {
+    Motion!.requestPermission!().then(function (state) {
       if (state === 'granted' && raf) window.addEventListener('devicemotion', onMotion);
     }, function () {});
   }
 
   /* ---------- Цикл и запуск ---------- */
 
-  function frame(ts) {
+  function frame(ts: number) {
     raf = requestAnimationFrame(frame);
     var dt = Math.min(0.05, (ts - last) / 1000 || 0);
     last = ts; clock += dt;
@@ -615,7 +727,7 @@ export function createSnow(options) {
     sky = document.createElement('canvas');
     sky.setAttribute('aria-hidden', 'true');
     sky.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:' + (cfg.zIndex + 1);
-    ctx = sky.getContext('2d');
+    ctx = sky.getContext('2d')!;
     document.documentElement.appendChild(layer);
     document.documentElement.appendChild(sky);
     resize();
