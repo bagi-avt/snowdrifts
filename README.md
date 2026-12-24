@@ -84,6 +84,7 @@ Importing and calling it during server rendering is safe: it does nothing there.
 ## Good to know
 
 - The snow never blocks clicks.
+- Snow settles on its own only where an element's top edge clearly differs in color from what is above it. A shadow alone is not enough. Cross-origin images without CORS and blocks with a background image cannot be checked, so they get no snow; `data-snow` and `selector` skip this check.
 - With reduced motion enabled in the OS, drifts are static and no flakes fall.
 - Elements added later get snow too.
 - Phone shaking needs HTTPS. On iPhone the browser asks for motion access on the first tap; without it the snow comes off only by clicking and brushing.

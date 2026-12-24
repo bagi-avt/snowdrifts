@@ -60,7 +60,8 @@ function createSnow(options) {
     };
     return { options: cfg, running: false, start: noop, stop: noop, reroll: noop };
   }
-  var STEP = 5, PAD = 4;
+  var STEP = 5, PAD = 4, CONTRAST = 30, shades = {};
+  var probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)"), waiting = false;
   var layer, sky, ctx, dpr, W, H, floor, hand = null, raf = 0, last = 0, clock = 0, checkAt = 0;
   var drifts = [], flakes = [], crumbs = [], seen = /* @__PURE__ */ new WeakSet();
@@ -82,11 +83,101 @@ function createSnow(options) {
   function opaque(c) {
     return c && c !== "transparent" && !/(,|\/)\s*0(\.0+)?\)$/.test(c);
   }
-  function hasVisibleTop(el, cs) {
-    if (/^(IMG|VIDEO|INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName)) return true;
-    return opaque(cs.backgroundColor) || cs.backgroundImage !== "none" || parseFloat(cs.borderTopWidth) > 0 && opaque(cs.borderTopColor) || cs.boxShadow !== "none";
+  function rgba(c) {
+    if (!shades[c]) {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = "transparent";
+      probe.fillStyle = c;
+      probe.fillRect(0, 0, 1, 1);
+      shades[c] = Array.prototype.slice.call(probe.getImageData(0, 0, 1, 1).data);
+    }
+    return shades[c];
   }
-  function suitable(el, forced) {
+  function paint(colors, under) {
+    if (!under.length) return colors.every(function(c) {
+      return c[3] > 127;
+    }) ? colors : [];
+    var out = [];
+    colors.forEach(function(c) {
+      under.forEach(function(u) {
+        var a = c[3] / 255;
+        out.push([0, 1, 2].map(function(i) {
+          return c[i] * a + u[i] * (1 - a);
+        }).concat(255));
+      });
+    });
+    return out.slice(0, 32);
+  }
+  function surface(cs, under) {
+    var bg = cs.backgroundImage, base = paint([rgba(cs.backgroundColor)], under);
+    if (bg === "none") return base;
+    var stops = /url\(|image-set\(/.test(bg) ? null : bg.match(/(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/g);
+    return stops ? paint(stops.map(rgba), base) : [];
+  }
+  function picture(el) {
+    var w = el.naturalWidth || el.videoWidth, h = el.naturalHeight || el.videoHeight, out = [];
+    if (!w || !h) return out;
+    var c = document.createElement("canvas").getContext("2d");
+    try {
+      c.drawImage(el, 0, 0, w, Math.max(1, h * 0.08), 0, 0, 8, 1);
+      var px = c.getImageData(0, 0, 8, 1).data;
+      for (var i = 0; i < 32; i += 4) out.push([px[i], px[i + 1], px[i + 2], px[i + 3]]);
+    } catch (e) {
+      return [];
+    }
+    return out;
+  }
+  function differs(own, under) {
+    var far = 0;
+    own.forEach(function(a) {
+      under.forEach(function(b) {
+        if (Math.sqrt(Math.pow(a[0] - b[0], 2) + Math.pow(a[1] - b[1], 2) + Math.pow(a[2] - b[2], 2)) >= CONTRAST) far++;
+      });
+    });
+    return own.length > 0 && far >= own.length * under.length * 0.75;
+  }
+  function isMedia(el) {
+    return /^(IMG|VIDEO)$/.test(el.tagName);
+  }
+  function paintedBoxes(els) {
+    var boxes = [];
+    els.forEach(function(el) {
+      var cs = getComputedStyle(el), media = isMedia(el);
+      if (!media && cs.backgroundImage === "none" && !rgba(cs.backgroundColor)[3]) return;
+      if (cs.visibility === "hidden" || cs.opacity === "0") return;
+      var r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      boxes.push({ el, r, cs, media, floating: isFixed(el) && (r.width < W || r.height < H) });
+    });
+    return boxes;
+  }
+  function backdrop(el, x, y, boxes) {
+    var list = surface(
+      getComputedStyle(document.body),
+      surface(getComputedStyle(document.documentElement), [[255, 255, 255, 255]])
+    );
+    var fixed = isFixed(el);
+    for (var i = 0; i < boxes.length && boxes[i].el !== el; i++) {
+      var b = boxes[i];
+      if (b.floating && !fixed || x < b.r.left || x > b.r.right || y < b.r.top || y > b.r.bottom) continue;
+      list = b.media ? [] : surface(b.cs, list);
+    }
+    return list;
+  }
+  function hasVisibleTop(el, cs, r, boxes) {
+    var border = parseFloat(cs.borderTopWidth) > 0;
+    return [0.15, 0.5, 0.85].every(function(k) {
+      var x = r.left + r.width * k, under = backdrop(el, x, r.top - 3, boxes);
+      if (border && differs(paint([rgba(cs.borderTopColor)], under), under)) return true;
+      var own = surface(cs, backdrop(el, x, r.top + 3, boxes));
+      if (isMedia(el)) {
+        var shot = picture(el);
+        own = shot.length ? paint(shot, own) : [];
+      }
+      return differs(own, under);
+    });
+  }
+  function suitable(el, forced, boxes) {
     if (el.closest("[data-no-snow]")) return false;
     var r = el.getBoundingClientRect();
     if (r.width < 48 || r.height < 18) return false;
@@ -96,7 +187,7 @@ function createSnow(options) {
     if (el.matches("[type=checkbox], [type=radio], [type=range]")) return false;
     var cs = getComputedStyle(el);
     if (cs.visibility === "hidden" || cs.display === "inline" && el.tagName !== "IMG") return false;
-    return !!cfg.selector || hasVisibleTop(el, cs);
+    return !!cfg.selector || hasVisibleTop(el, cs, r, boxes);
   }
   function isFixed(el) {
     for (; el && el !== document.documentElement; el = el.parentElement) {
@@ -121,8 +212,10 @@ function createSnow(options) {
     document.querySelectorAll("[data-snow]").forEach(function(el) {
       if (!seen.has(el) && suitable(el, true)) forced.push(el);
     });
-    Array.prototype.slice.call(document.body.querySelectorAll(cfg.selector || "*"), 0, 4e3).forEach(function(el) {
-      if (seen.has(el) || el.hasAttribute("data-snow") || !suitable(el, false)) return;
+    var els = Array.prototype.slice.call(document.body.querySelectorAll(cfg.selector || "*"), 0, 4e3);
+    var boxes = cfg.selector ? [] : paintedBoxes(els);
+    els.forEach(function(el) {
+      if (seen.has(el) || el.hasAttribute("data-snow") || !suitable(el, false, boxes)) return;
       seen.add(el);
       if (Math.random() < cfg.chance) pool.push(el);
     });
@@ -553,6 +646,10 @@ function createSnow(options) {
     var m = (bg.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
     return /^rgb/.test(bg) && 0.3 * m[0] + 0.59 * m[1] + 0.11 * m[2] < 170 ? "#ffffff" : "#a9c8e8";
   }
+  function rescan() {
+    clearTimeout(rescanTimer);
+    rescanTimer = setTimeout(scan, 400);
+  }
   function start() {
     if (raf || waiting || !inSeason()) return;
     if (document.readyState !== "complete") {
@@ -578,10 +675,8 @@ function createSnow(options) {
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("touchmove", onTouch, { passive: true });
-    observer = new MutationObserver(function() {
-      clearTimeout(rescanTimer);
-      rescanTimer = setTimeout(scan, 400);
-    });
+    document.addEventListener("load", rescan, true);
+    observer = new MutationObserver(rescan);
     observer.observe(document.body, { childList: true, subtree: true });
     sx = { pos: window.screenX, seg: 0, t: 0, t0: 0 };
     sy = { pos: window.screenY, seg: 0, t: 0, t0: 0 };
@@ -607,6 +702,7 @@ function createSnow(options) {
     raf = 0;
     clearTimeout(rescanTimer);
     observer.disconnect();
+    document.removeEventListener("load", rescan, true);
     window.removeEventListener("resize", resize);
     document.removeEventListener("click", onClick, true);
     document.removeEventListener("scroll", onScroll, true);
