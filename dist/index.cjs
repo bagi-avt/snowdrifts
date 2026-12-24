@@ -274,8 +274,10 @@ function createSnow(options) {
       if (full) d.h = d.goal.slice();
     }
     if (d.pinned) origin = { left: 0, top: 0 };
+    d.px = r.left - origin.left;
+    d.py = r.top - origin.top;
     var k = Math.max(0, 1 - (clock - d.shook) / 0.5), wx = k ? Math.sin(clock * 60 + d.speed * 9) * d.amp * k : 0;
-    var t = "translate(" + (r.left - origin.left - PAD + wx).toFixed(1) + "px," + (r.top - origin.top - d.sky).toFixed(1) + "px)";
+    var t = "translate(" + (d.px - PAD + wx).toFixed(1) + "px," + (d.py - d.sky).toFixed(1) + "px)";
     if (t !== d.t) {
       d.t = t;
       d.cv.style.transform = t;
@@ -436,18 +438,28 @@ function createSnow(options) {
   function onTouch(e) {
     sweep(e.touches[0].clientX, e.touches[0].clientY);
   }
+  function drop(d) {
+    for (var i = 0; i < d.h.length; i++) {
+      for (var k = 0; k < 2 && d.h[i] > 2 && !calm.matches; k++) {
+        crumb(d, d.r.left + i * STEP + rnd(-3, 3), d.r.top + d.base[i] - rnd(0, d.h[i]), rnd(-45, 45), rnd(-90, 10));
+      }
+      d.h[i] = 0;
+    }
+    d.delay = Math.max(d.delay, 2);
+    draw(d);
+  }
   function onClick(e) {
     if (!cfg.shake || calm.matches) return;
     drifts.forEach(function(d) {
-      if (!d.near || d.o === "0" || d.el !== e.target && !d.el.contains(e.target)) return;
-      for (var i = 0; i < d.h.length; i++) {
-        for (var k = 0; k < 2 && d.h[i] > 2; k++) {
-          crumb(d, d.r.left + i * STEP + rnd(-3, 3), d.r.top + d.base[i] - rnd(0, d.h[i]), rnd(-45, 45), rnd(-90, 10));
-        }
-        d.h[i] = 0;
-      }
-      d.delay = 2;
-      d.dirty = true;
+      if (d.near && d.o !== "0" && (d.el === e.target || d.el.contains(e.target))) drop(d);
+    });
+  }
+  function onScroll() {
+    var origin = layer.getBoundingClientRect();
+    drifts.forEach(function(d) {
+      if (!d.near || d.py == null || d.el === floor) return;
+      var r = d.el.getBoundingClientRect(), o = d.pinned ? { left: 0, top: 0 } : origin;
+      if (Math.abs(r.left - o.left - d.px) + Math.abs(r.top - o.top - d.py) > 1) drop(d);
     });
   }
   function jolt(power, dir) {
@@ -563,6 +575,7 @@ function createSnow(options) {
     scan();
     window.addEventListener("resize", resize);
     document.addEventListener("click", onClick, true);
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("touchmove", onTouch, { passive: true });
     observer = new MutationObserver(function() {
@@ -596,6 +609,7 @@ function createSnow(options) {
     observer.disconnect();
     window.removeEventListener("resize", resize);
     document.removeEventListener("click", onClick, true);
+    document.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("touchmove", onTouch);
     window.removeEventListener("devicemotion", onMotion);
