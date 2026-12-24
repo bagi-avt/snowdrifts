@@ -1,6 +1,6 @@
 {
   "name": "snowdrifts",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Falling snow that piles up on your page elements and can be brushed away. Zero dependencies.",
   "keywords": [
     "snow",
